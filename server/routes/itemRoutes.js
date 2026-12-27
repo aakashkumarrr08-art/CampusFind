@@ -4,6 +4,13 @@ import express from 'express';
 import mongoose from 'mongoose';
 import Item from '../models/Item.js';
 import upload, { uploadsDir } from '../middleware/upload.js';
+import {
+  hashPin,
+  isValidFourDigitPin,
+  normalizePinInput,
+  verifyAdminPin,
+  verifyPin,
+} from '../utils/pin.js';
 
 const router = express.Router();
 
@@ -26,6 +33,36 @@ async function removeUploadedFile(imageUrl) {
   const filename = path.basename(imageUrl);
   const filePath = path.join(uploadsDir, filename);
   await fs.unlink(filePath).catch(() => {});
+}
+
+function authorizeItemMutation(req, res, item) {
+  const submittedPin = normalizePinInput(req.body?.pin ?? req.get('x-item-pin'));
+  if (!submittedPin) {
+    res.status(403).json({
+      message: 'Incorrect PIN. Only the item poster or admin can perform this action.',
+    });
+    return false;
+  }
+
+  if (verifyAdminPin(submittedPin)) {
+    return true;
+  }
+
+  if (!item.pinHash) {
+    res.status(403).json({
+      message: "Invalid PIN. Use the poster's 4-digit PIN or Admin PIN.",
+    });
+    return false;
+  }
+
+  if (verifyPin(submittedPin, item.pinHash)) {
+    return true;
+  }
+
+  res.status(403).json({
+    message: 'Incorrect PIN. Only the item poster or admin can perform this action.',
+  });
+  return false;
 }
 
 // GET /api/items
@@ -113,20 +150,35 @@ router.post('/', upload.single('image'), async (req, res, next) => {
       contactName,
       contactPhone,
       imageUrl: rawImageUrl,
+      pin: rawPin,
     } = req.body;
 
     if (req.file) {
       uploadedImageUrl = `/uploads/${req.file.filename}`;
     }
 
+    const pin = normalizePinInput(rawPin);
+    if (!isValidFourDigitPin(pin)) {
+      if (uploadedImageUrl) {
+        await removeUploadedFile(uploadedImageUrl);
+      }
+      return res.status(400).json({
+        message: 'A 4-digit numeric PIN is required.',
+      });
+    }
+
     const trimmedImageUrl = typeof rawImageUrl === 'string' ? rawImageUrl.trim() : '';
     if (!uploadedImageUrl && trimmedImageUrl && !isSafeImageUrl(trimmedImageUrl)) {
+      if (uploadedImageUrl) {
+        await removeUploadedFile(uploadedImageUrl);
+      }
       return res.status(400).json({
         message: 'Image URL must start with http://, https://, or be a valid image upload',
       });
     }
 
     const finalImageUrl = uploadedImageUrl || trimmedImageUrl;
+    const pinHash = hashPin(pin);
 
     const item = await Item.create({
       title,
@@ -138,9 +190,13 @@ router.post('/', upload.single('image'), async (req, res, next) => {
       contactName,
       contactPhone,
       imageUrl: finalImageUrl,
+      pinHash,
     });
 
-    res.status(201).json(item);
+    const sanitizedItem = item.toObject();
+    delete sanitizedItem.pinHash;
+
+    res.status(201).json(sanitizedItem);
   } catch (err) {
     if (uploadedImageUrl) {
       await removeUploadedFile(uploadedImageUrl);
@@ -157,15 +213,21 @@ router.patch('/:id/resolve', async (req, res, next) => {
       return res.status(400).json({ message: 'Invalid item ID' });
     }
 
-    const item = await Item.findById(id);
+    const item = await Item.findById(id).select('+pinHash');
     if (!item) {
       return res.status(404).json({ message: 'Item not found' });
     }
 
+    if (!authorizeItemMutation(req, res, item)) {
+      return;
+    }
+
     item.status = item.status === 'Open' ? 'Resolved' : 'Open';
     const updatedItem = await item.save();
+    const sanitizedItem = updatedItem.toObject();
+    delete sanitizedItem.pinHash;
 
-    res.json(updatedItem);
+    res.json(sanitizedItem);
   } catch (err) {
     next(err);
   }
@@ -179,16 +241,21 @@ router.delete('/:id', async (req, res, next) => {
       return res.status(400).json({ message: 'Invalid item ID' });
     }
 
-    const deletedItem = await Item.findByIdAndDelete(id);
-    if (!deletedItem) {
+    const item = await Item.findById(id).select('+pinHash');
+    if (!item) {
       return res.status(404).json({ message: 'Item not found' });
     }
 
-    await removeUploadedFile(deletedItem.imageUrl);
+    if (!authorizeItemMutation(req, res, item)) {
+      return;
+    }
+
+    await item.deleteOne();
+    await removeUploadedFile(item.imageUrl);
 
     res.json({
       message: 'Item deleted successfully',
-      id: deletedItem._id,
+      id: item._id,
     });
   } catch (err) {
     next(err);

@@ -4,6 +4,7 @@ import {
   ImagePlus,
   Link as LinkIcon,
   Loader2,
+  Lock,
   PackageCheck,
   Trash2,
   Upload,
@@ -25,6 +26,7 @@ export default function PostItemModal({ isOpen, onClose, onCreated, onNotify }) 
   const [description, setDescription] = useState('');
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
+  const [pin, setPin] = useState('');
 
   const [imageMode, setImageMode] = useState('file');
   const [imageFile, setImageFile] = useState(null);
@@ -98,6 +100,20 @@ export default function PostItemModal({ isOpen, onClose, onCreated, onNotify }) 
     }
   }
 
+  function resetForm() {
+    setType('Lost');
+    setTitle('');
+    setCategory(ITEM_CATEGORIES[0]);
+    setLocation('');
+    setDate(getTodayDateInput());
+    setDescription('');
+    setContactName('');
+    setContactPhone('');
+    setPin('');
+    handleClearImage();
+    setFormError('');
+  }
+
   async function handleSubmit(event) {
     event.preventDefault();
     setFormError('');
@@ -109,6 +125,7 @@ export default function PostItemModal({ isOpen, onClose, onCreated, onNotify }) 
     const trimmedContactName = contactName.trim();
     const trimmedContactPhone = contactPhone.trim();
     const trimmedImageUrl = imageUrlInput.trim();
+    const trimmedPin = pin.trim();
 
     if (
       !trimmedTitle ||
@@ -119,6 +136,11 @@ export default function PostItemModal({ isOpen, onClose, onCreated, onNotify }) 
       !trimmedContactPhone
     ) {
       setFormError('Please fill in all required fields.');
+      return;
+    }
+
+    if (!/^\d{4}$/.test(trimmedPin)) {
+      setFormError('Please enter a valid 4-digit numeric PIN.');
       return;
     }
 
@@ -142,6 +164,7 @@ export default function PostItemModal({ isOpen, onClose, onCreated, onNotify }) 
     formData.append('description', trimmedDescription);
     formData.append('contactName', trimmedContactName);
     formData.append('contactPhone', trimmedContactPhone);
+    formData.append('pin', trimmedPin);
 
     if (imageMode === 'file' && imageFile) {
       formData.append('image', imageFile);
@@ -153,6 +176,7 @@ export default function PostItemModal({ isOpen, onClose, onCreated, onNotify }) 
     try {
       const created = await createItem(formData);
       onNotify?.('Item reported successfully!', 'success');
+      resetForm();
       onCreated(created);
       onClose();
     } catch (error) {
@@ -357,6 +381,31 @@ export default function PostItemModal({ isOpen, onClose, onCreated, onNotify }) 
                 placeholder="e.g., +91 98765 43210"
                 className="w-full rounded-xl border border-zinc-800 bg-zinc-950/80 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
               />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label htmlFor="item-pin" className="mb-1.5 block text-sm font-medium text-zinc-300">
+                4-Digit Secret PIN <span className="text-rose-400">*</span>
+              </label>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                <input
+                  id="item-pin"
+                  type="password"
+                  inputMode="numeric"
+                  pattern="\d{4}"
+                  maxLength={4}
+                  required
+                  autoComplete="new-password"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="Enter 4-digit PIN (e.g., 1234)"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950/80 py-2.5 pl-10 pr-3.5 text-sm tracking-widest text-zinc-100 placeholder:tracking-normal placeholder-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+              <p className="mt-1.5 text-xs text-zinc-400">
+                Save this 4-digit PIN to resolve or delete your post later.
+              </p>
             </div>
           </div>
 

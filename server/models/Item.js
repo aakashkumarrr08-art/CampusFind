@@ -62,9 +62,27 @@ const itemSchema = new mongoose.Schema({
     },
     default: 'Open',
   },
+  pinHash: {
+    type: String,
+    select: false,
+  },
   createdAt: {
     type: Date,
     default: Date.now,
+  },
+});
+
+itemSchema.set('toJSON', {
+  transform: (_doc, ret) => {
+    delete ret.pinHash;
+    return ret;
+  },
+});
+
+itemSchema.set('toObject', {
+  transform: (_doc, ret) => {
+    delete ret.pinHash;
+    return ret;
   },
 });
 

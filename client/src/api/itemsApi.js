@@ -66,12 +66,25 @@ export async function createItem(payload) {
   return data;
 }
 
-export async function toggleResolveItem(id) {
-  const { data } = await api.patch(`/api/items/${id}/resolve`);
+export async function toggleResolveItem(id, pin) {
+  const { data } = await api.patch(
+    `/api/items/${id}/resolve`,
+    { pin },
+    {
+      headers: {
+        'x-item-pin': pin,
+      },
+    }
+  );
   return data;
 }
 
-export async function deleteItem(id) {
-  const { data } = await api.delete(`/api/items/${id}`);
+export async function deleteItem(id, pin) {
+  const { data } = await api.delete(`/api/items/${id}`, {
+    headers: {
+      'x-item-pin': pin,
+    },
+    data: { pin },
+  });
   return data;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   Calendar,
   Check,
   CheckCircle2,
@@ -7,6 +8,7 @@ import {
   Copy,
   ImageOff,
   Loader2,
+  Lock,
   MapPin,
   Phone,
   RotateCcw,
@@ -36,13 +38,17 @@ export default function ItemDetailsModal({
   const [copied, setCopied] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pendingAction, setPendingAction] = useState(null);
+  const [actionPin, setActionPin] = useState('');
+  const [pinError, setPinError] = useState('');
 
   useEffect(() => {
     setDetails(item);
     setImageError(false);
     setCopied(false);
-    setConfirmDelete(false);
+    setPendingAction(null);
+    setActionPin('');
+    setPinError('');
   }, [item]);
 
   useEffect(() => {
@@ -113,35 +119,67 @@ export default function ItemDetailsModal({
     }
   }
 
-  async function handleToggleResolve() {
-    setResolving(true);
-    try {
-      const updated = await toggleResolveItem(details._id);
-      setDetails(updated);
-      onItemUpdated(updated);
-      onNotify?.(
-        updated.status === 'Resolved'
-          ? 'Item marked as resolved!'
-          : 'Item reopened.',
-        'success'
-      );
-    } catch (error) {
-      onNotify?.(getApiErrorMessage(error, 'Failed to update status.'), 'error');
-    } finally {
-      setResolving(false);
-    }
+  function startPendingAction(action) {
+    setPendingAction(action);
+    setActionPin('');
+    setPinError('');
   }
 
-  async function handleDelete() {
-    setDeleting(true);
-    try {
-      await deleteItem(details._id);
-      onNotify?.('Item deleted successfully.', 'success');
-      onItemDeleted(details._id);
-      onClose();
-    } catch (error) {
-      onNotify?.(getApiErrorMessage(error, 'Failed to delete item.'), 'error');
-      setDeleting(false);
+  function cancelPendingAction() {
+    if (resolving || deleting) return;
+    setPendingAction(null);
+    setActionPin('');
+    setPinError('');
+  }
+
+  async function handleConfirmAction(event) {
+    event.preventDefault();
+    const trimmedPin = actionPin.trim();
+
+    if (!trimmedPin) {
+      setPinError('Please enter your 4-digit PIN or Admin PIN.');
+      return;
+    }
+
+    setPinError('');
+
+    if (pendingAction === 'resolve') {
+      setResolving(true);
+      try {
+        const updated = await toggleResolveItem(details._id, trimmedPin);
+        setDetails(updated);
+        onItemUpdated(updated);
+        setPendingAction(null);
+        setActionPin('');
+        onNotify?.(
+          updated.status === 'Resolved'
+            ? 'Item marked as resolved!'
+            : 'Item reopened.',
+          'success'
+        );
+      } catch (error) {
+        const message = getApiErrorMessage(error, 'Failed to update status.');
+        setPinError(message);
+        onNotify?.(message, 'error');
+      } finally {
+        setResolving(false);
+      }
+      return;
+    }
+
+    if (pendingAction === 'delete') {
+      setDeleting(true);
+      try {
+        await deleteItem(details._id, trimmedPin);
+        onNotify?.('Item deleted successfully.', 'success');
+        onItemDeleted(details._id);
+        onClose();
+      } catch (error) {
+        const message = getApiErrorMessage(error, 'Failed to delete item.');
+        setPinError(message);
+        onNotify?.(message, 'error');
+        setDeleting(false);
+      }
     }
   }
 
@@ -301,61 +339,132 @@ export default function ItemDetailsModal({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 pt-4">
-              <button
-                type="button"
-                disabled={resolving || deleting}
-                onClick={handleToggleResolve}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors disabled:opacity-60 ${
-                  isResolved
-                    ? 'border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
-                    : 'bg-sky-500 text-white shadow-lg shadow-sky-500/20 hover:bg-sky-400'
-                }`}
-              >
-                {resolving ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : isResolved ? (
-                  <RotateCcw className="h-4 w-4" />
-                ) : (
-                  <CheckCircle2 className="h-4 w-4" />
-                )}
-                <span>{isResolved ? 'Reopen Item' : 'Mark as Resolved'}</span>
-              </button>
+            <div className="border-t border-zinc-800 pt-4">
+              {pendingAction ? (
+                <form
+                  onSubmit={handleConfirmAction}
+                  className={`space-y-3 rounded-2xl border p-4 ${
+                    pendingAction === 'delete'
+                      ? 'border-rose-500/30 bg-rose-950/15'
+                      : 'border-zinc-700/80 bg-zinc-950/80'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2 text-sm font-medium text-zinc-100">
+                      <Lock
+                        className={`h-4 w-4 shrink-0 ${
+                          pendingAction === 'delete' ? 'text-rose-400' : 'text-indigo-400'
+                        }`}
+                      />
+                      <span>
+                        {pendingAction === 'delete'
+                          ? 'Enter 4-digit PIN or Admin PIN to delete this post'
+                          : isResolved
+                            ? 'Enter 4-digit PIN or Admin PIN to reopen this item'
+                            : 'Enter 4-digit PIN or Admin PIN to mark as resolved'}
+                      </span>
+                    </div>
+                  </div>
 
-              {confirmDelete ? (
-                <div className="flex items-center gap-2">
+                  {pinError && (
+                    <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span>{pinError}</span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      autoFocus
+                      disabled={resolving || deleting}
+                      value={actionPin}
+                      onChange={(e) => {
+                        setActionPin(e.target.value);
+                        if (pinError) setPinError('');
+                      }}
+                      placeholder="Enter 4-digit PIN or Admin PIN"
+                      aria-label="Enter 4-digit PIN or Admin PIN"
+                      className="w-full flex-1 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60"
+                    />
+
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={resolving || deleting}
+                        onClick={cancelPendingAction}
+                        className="rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+
+                      <button
+                        type="submit"
+                        disabled={resolving || deleting}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-60 ${
+                          pendingAction === 'delete'
+                            ? 'bg-rose-600 hover:bg-rose-500'
+                            : isResolved
+                              ? 'bg-zinc-700 hover:bg-zinc-600'
+                              : 'bg-sky-500 hover:bg-sky-400'
+                        }`}
+                      >
+                        {resolving || deleting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : pendingAction === 'delete' ? (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        ) : isResolved ? (
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        ) : (
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {deleting
+                            ? 'Deleting...'
+                            : resolving
+                              ? 'Updating...'
+                              : pendingAction === 'delete'
+                                ? 'Confirm Delete'
+                                : isResolved
+                                  ? 'Confirm Reopen'
+                                  : 'Confirm Resolve'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
-                    disabled={deleting}
-                    onClick={() => setConfirmDelete(false)}
-                    className="rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800"
+                    disabled={resolving || deleting}
+                    onClick={() => startPendingAction('resolve')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors disabled:opacity-60 ${
+                      isResolved
+                        ? 'border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
+                        : 'bg-sky-500 text-white shadow-lg shadow-sky-500/20 hover:bg-sky-400'
+                    }`}
                   >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={deleting}
-                    onClick={handleDelete}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-rose-500 disabled:opacity-60"
-                  >
-                    {deleting ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    {isResolved ? (
+                      <RotateCcw className="h-4 w-4" />
                     ) : (
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <CheckCircle2 className="h-4 w-4" />
                     )}
-                    <span>{deleting ? 'Deleting...' : 'Confirm Delete'}</span>
+                    <span>{isResolved ? 'Reopen Item' : 'Mark as Resolved'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={resolving || deleting}
+                    onClick={() => startPendingAction('delete')}
+                    className="inline-flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm font-medium text-rose-400 transition-colors hover:border-rose-500/50 hover:bg-rose-500/20 disabled:opacity-60"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span>Delete</span>
                   </button>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={resolving || deleting}
-                  onClick={() => setConfirmDelete(true)}
-                  className="inline-flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm font-medium text-rose-400 transition-colors hover:border-rose-500/50 hover:bg-rose-500/20 disabled:opacity-60"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  <span>Delete</span>
-                </button>
               )}
             </div>
           </div>
